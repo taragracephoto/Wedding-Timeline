@@ -1,0 +1,273 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Clean Wedding Timeline — v3</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <style>
+    body { background:#fafafa; }
+    .card { background:#fff; border-radius:1rem; box-shadow:0 4px 10px rgba(0,0,0,.05); }
+    .btn { @apply px-3 py-1.5 rounded-lg border; }
+    .btn-primary { @apply bg-black text-white border-black hover:bg-neutral-800; }
+    .btn-danger { @apply text-red-600 border-red-300 hover:bg-red-50; }
+    .input { @apply w-full border rounded-md px-3 py-1.5 text-sm; }
+    .smalltext { @apply text-sm text-neutral-600; }
+    @media print { .no-print {display:none!important} body{background:white} .card{box-shadow:none} }
+  </style>
+</head>
+<body class="p-6">
+  <div class="max-w-5xl mx-auto grid gap-4">
+    <header class="no-print flex items-center justify-between">
+      <h1 class="text-xl font-bold">Clean Wedding Timeline — v3</h1>
+      <div class="flex gap-2">
+        <button id="btnCsv" class="btn">Download CSV</button>
+        <button onclick="window.print()" class="btn">Print</button>
+      </div>
+    </header>
+
+    <section class="card p-4 grid md:grid-cols-2 gap-6">
+      <div class="grid gap-3">
+        <div class="flex items-center gap-3 flex-wrap">
+          <div class="flex items-center gap-2">
+            <label class="font-semibold">Template</label>
+            <select id="template" class="input">
+              <option value="no">No First Look</option>
+              <option value="first">First Look</option>
+            </select>
+            <button id="load" class="btn btn-primary">Load</button>
+          </div>
+          <label class="flex items-center gap-2 text-sm">
+            <input id="loadAsAt" type="checkbox" checked />
+            <span>Load templates as exact times (“At”)</span>
+          </label>
+        </div>
+
+        <div class="grid grid-cols-2 items-center gap-2">
+          <label class="smalltext">Ceremony Time</label>
+          <input id="ceremonyTime" class="input" value="4:30 PM" />
+          <label class="smalltext">Ceremony Duration (min)</label>
+          <input id="ceremonyDuration" type="number" class="input" value="20" />
+          <label class="smalltext">Start Offset (min before ceremony)</label>
+          <input id="startOffset" type="number" class="input" value="-120" />
+          <label class="smalltext">Coverage Hours</label>
+          <input id="coverageHours" type="number" class="input" value="6" />
+          <label class="smalltext">Sunset (optional)</label>
+          <input id="sunsetTime" class="input" placeholder="7:15 PM" />
+        </div>
+
+        <div class="grid gap-2">
+          <div id="coverage" class="smalltext"></div>
+          <div class="flex flex-wrap items-center gap-3">
+            <label class="flex items-center gap-2 text-sm">
+              <input id="arrivalLock" type="checkbox" />
+              <span>Make arrival = coverage start</span>
+            </label>
+            <button id="shiftPre" class="btn">Shift pre‑ceremony to fit window</button>
+            <label class="flex items-center gap-2 text-sm ml-auto">
+              <input id="showCoverageOnly" type="checkbox" checked />
+              <span>Show only coverage window</span>
+            </label>
+          </div>
+        </div>
+
+        <div class="flex items-center justify-between mt-2">
+          <h2 class="font-semibold">Timeline Events</h2>
+          <div class="flex gap-2">
+            <button id="addEvent" class="btn btn-primary">+ Add (defaults to “At”)</button>
+            <button id="clearAll" class="btn">Clear</button>
+          </div>
+        </div>
+        <div class="grid grid-cols-12 gap-2 text-xs text-neutral-600 pb-1 border-b">
+          <div class="col-span-3">Event</div>
+          <div class="col-span-4">Notes</div>
+          <div class="col-span-2">Timing</div>
+          <div class="col-span-2">Offset / Time</div>
+          <div class="col-span-1 text-right"> </div>
+        </div>
+        <div id="editor" class="grid gap-2"></div>
+      </div>
+
+      <!-- Right panel -->
+      <div class="grid gap-2">
+        <h2 class="font-semibold mb-1">Final Timeline</h2>
+        <div id="timeline" class="card p-4 text-sm divide-y"></div>
+      </div>
+    </section>
+  </div>
+
+<script>
+  const NO_FL = [
+    {name:'Photographer arrives / details & flat lays', mode:'offset', offset:-120, notes:''},
+    {name:'Hair & makeup final touches', mode:'offset', offset:-105, notes:''},
+    {name:'Bride gets into dress', mode:'offset', offset:-90, notes:''},
+    {name:'Groom gets dressed', mode:'offset', offset:-75, notes:''},
+    {name:'Ceremony begins', mode:'offset', offset:0, notes:''},
+    {name:'Ceremony ends', mode:'CEREMONY_END', notes:''},
+    {name:'Family formals', mode:'offset', offset:35, notes:''},
+    {name:'Newlywed portraits', mode:'offset', offset:80, notes:''},
+    {name:'Grand entrance / first dances', mode:'offset', offset:110, notes:''},
+    {name:'Open dancing', mode:'offset', offset:180, notes:''},
+    {name:'Sunset portraits', mode:'SUNSET', notes:''},
+    {name:'Coverage ends', mode:'COVERAGE_END', notes:''}
+  ];
+  const FL = [
+    {name:'Photographer arrives / details & flat lays', mode:'offset', offset:-180, notes:''},
+    {name:'First Look', mode:'offset', offset:-120, notes:''},
+    {name:'Couple portraits (pre-ceremony)', mode:'offset', offset:-110, notes:''},
+    {name:'Wedding party portraits', mode:'offset', offset:-80, notes:''},
+    {name:'Ceremony begins', mode:'offset', offset:0, notes:''},
+    {name:'Ceremony ends', mode:'CEREMONY_END', notes:''},
+    {name:'Family formals', mode:'offset', offset:20, notes:''},
+    {name:'Grand entrance / first dances', mode:'offset', offset:70, notes:''},
+    {name:'Open dancing', mode:'offset', offset:140, notes:''},
+    {name:'Sunset portraits', mode:'SUNSET', notes:''},
+    {name:'Coverage ends', mode:'COVERAGE_END', notes:''}
+  ];
+
+  let items = JSON.parse(JSON.stringify(NO_FL));
+  const $ = s => document.querySelector(s);
+  function toMin(d){return d.getHours()*60 + d.getMinutes();}
+  function fromMin(m){const d=new Date(); d.setHours(0,0,0,0); d.setMinutes(m); return d;}
+  function fmt(d){let h=d.getHours(), m=d.getMinutes(), am=h<12; h=h%12; if(h===0)h=12; return h+':'+String(m).padStart(2,'0')+' '+(am?'AM':'PM');}
+  function parseTime(s){ if(!s)return null; const str=s.trim().toUpperCase(); const ampm=str.includes('PM')?'PM':str.includes('AM')?'AM':''; let [hh,mm]=str.replace(/[AP]M/,'').split(':'); let h=parseInt(hh||'0',10), m=parseInt(mm||'0',10); if(isNaN(h))return null; if(isNaN(m))m=0; if(ampm==='PM'&&h!==12)h+=12; if(ampm==='AM'&&h===12)h=0; const d=new Date(); d.setHours(h,m,0,0); return d; }
+
+  function renderAll(){ renderCoverage(); renderEditor(); renderTimeline(); if($('#arrivalLock').checked) applyArrivalLock(); }
+
+  function renderCoverage(){
+    const ceremony=parseTime($('#ceremonyTime').value);
+    const dur=+$('#ceremonyDuration').value||0, start=+$('#startOffset').value||0, hrs=+$('#coverageHours').value||0;
+    const cov=$('#coverage'); if(!ceremony){cov.textContent='';return;}
+    const covStart=fromMin(toMin(ceremony)+start), covEnd=fromMin(toMin(covStart)+hrs*60);
+    cov.textContent=`Coverage: ${fmt(covStart)} → ${fmt(covEnd)} (Ceremony ends: ${fmt(fromMin(toMin(ceremony)+dur))})`;
+  }
+
+  function editorRow(it,i){
+    const row=document.createElement('div'); row.className='grid grid-cols-12 items-center gap-2 text-sm';
+    const name=document.createElement('input'); name.className='col-span-3 input'; name.value=it.name; name.oninput=ev=>{it.name=ev.target.value; renderTimeline();};
+    const notes=document.createElement('input'); notes.className='col-span-4 input'; notes.placeholder='Notes'; notes.value=it.notes; notes.oninput=ev=>{it.notes=ev.target.value; renderTimeline();};
+    const mode=document.createElement('select'); mode.className='input col-span-2'; ['at','offset','CEREMONY_END','SUNSET','COVERAGE_END'].forEach(v=>{const o=document.createElement('option');o.value=v;o.textContent=v.replace('_',' ');mode.appendChild(o);}); mode.value=it.mode || 'at'; mode.onchange=ev=>{it.mode=ev.target.value; renderAll();};
+    const val=document.createElement('input'); val.className='input col-span-2';
+    if(it.mode==='offset'){ val.type='text'; val.value = (typeof it.offset==='number')? String(it.offset) : (it.offset||'0'); val.oninput=ev=>{ const raw=ev.target.value; it.offset = raw===''? '' : Number(raw); }; val.onblur=()=>{ if(it.offset==='') it.offset=0; renderAll(); }; }
+    else if(it.mode==='at'){ val.placeholder='5:45 PM'; val.value=it.at||''; val.oninput=ev=>{ it.at=ev.target.value; }; val.onblur=()=>{ renderAll(); }; }
+    else { val.disabled=true; val.placeholder='—'; }
+    const del=document.createElement('button'); del.className='btn btn-danger col-span-1'; del.textContent='Delete'; del.onclick=()=>{ items.splice(i,1); renderAll(); };
+    row.appendChild(name); row.appendChild(notes); row.appendChild(mode); row.appendChild(val); row.appendChild(del);
+    return row;
+  }
+
+  function renderEditor(){
+    const e=$('#editor'); e.innerHTML='';
+    items.forEach((it,i)=> e.appendChild(editorRow(it,i)) );
+  }
+
+  function computeRows(){
+    const ceremony=parseTime($('#ceremonyTime').value); if(!ceremony) return [];
+    const dur=+$('#ceremonyDuration').value||0, start=+$('#startOffset').value||0, hrs=+$('#coverageHours').value||0, sunset=parseTime($('#sunsetTime').value);
+    const base=toMin(ceremony), covStart=base+start, covEnd=covStart+hrs*60;
+    const rows=items.map(it=>{
+      let m=base;
+      if(it.mode==='offset'){ const off = (typeof it.offset==='number')? it.offset : Number(it.offset||0); m=base+off; }
+      else if(it.mode==='at'){ const d=parseTime(it.at); m=d?toMin(d):base; }
+      else if(it.mode==='CEREMONY_END'){ m=base+dur; }
+      else if(it.mode==='SUNSET'){ m=sunset?toMin(sunset):base; }
+      else if(it.mode==='COVERAGE_END'){ m=covEnd; }
+      return {...it, mins:m, d:fromMin(m), covStart, covEnd};
+    }).sort((a,b)=>a.mins-b.mins);
+    return rows;
+  }
+
+  function renderTimeline(){
+    const out=$('#timeline'); out.innerHTML='';
+    const rows=computeRows(); if(rows.length===0){ out.innerHTML='<div class="text-neutral-600">Enter ceremony details.</div>'; return; }
+    const coverageOnly = $('#showCoverageOnly').checked;
+    rows.forEach(r=>{
+      if(coverageOnly && (r.mins<r.covStart || r.mins>r.covEnd)) return;
+      const line=document.createElement('div'); line.className='py-1.5 flex gap-3';
+      const tm=document.createElement('div'); tm.className='w-20 font-semibold'; tm.textContent=fmt(r.d);
+      const body=document.createElement('div'); const title=document.createElement('div'); title.textContent=r.name||'—'; const notes=document.createElement('div'); notes.className='text-neutral-600'; notes.textContent=r.notes||'';
+      body.appendChild(title); if(r.notes) body.appendChild(notes);
+      line.appendChild(tm); line.appendChild(body); out.appendChild(line);
+    });
+  }
+
+  function earliestPreOffset(){
+    let minOff = null, idx = -1;
+    items.forEach((it,i)=>{
+      if(it.mode==='offset' && typeof it.offset!=='string'){
+        const off = Number(it.offset||0);
+        if(off<0 && (minOff===null || off<minOff)){ minOff=off; idx=i; }
+      }
+    });
+    return {minOff, idx};
+  }
+
+  function applyArrivalLock(){
+    const start = Number($('#startOffset').value||0);
+    const {idx} = earliestPreOffset();
+    if(idx>=0){ items[idx].offset = start; renderEditor(); renderTimeline(); }
+  }
+
+  function shiftPreToStart(){
+    const start = Number($('#startOffset').value||0);
+    const {minOff} = earliestPreOffset();
+    if(minOff===null) return;
+    const delta = start - minOff;
+    items = items.map(it=>{
+      if(it.mode==='offset'){
+        const off = (typeof it.offset==='number')? it.offset : Number(it.offset||0);
+        if(off<0) return {...it, offset: off + delta};
+      }
+      return it;
+    });
+    renderAll();
+  }
+
+  function convertToAt(list){
+    const ceremony=parseTime($('#ceremonyTime').value);
+    const dur=+$('#ceremonyDuration').value||0;
+    const sunset=parseTime($('#sunsetTime').value);
+    const hrs=+$('#coverageHours').value||0;
+    const start=+$('#startOffset').value||0;
+    const base = ceremony? toMin(ceremony) : null;
+    const covEnd = base!=null ? base + start + hrs*60 : null;
+
+    return list.map(it=>{
+      if(!$('#loadAsAt').checked) return it;
+      if(base==null) return it;
+      if(it.mode==='offset'){ return {...it, mode:'at', at: fmt(fromMin(base + (it.offset||0))) }; }
+      if(it.mode==='CEREMONY_END'){ return {...it, mode:'at', at: fmt(fromMin(base + dur)) }; }
+      if(it.mode==='SUNSET'){ if(sunset) return {...it, mode:'at', at: fmt(sunset) }; else return it; }
+      if(it.mode==='COVERAGE_END'){ if(covEnd!=null) return {...it, mode:'at', at: fmt(fromMin(covEnd)) }; else return it; }
+      return it;
+    });
+  }
+
+  // Actions
+  $('#load').onclick=()=>{ const which=$('#template').value; const baseList = JSON.parse(JSON.stringify(which==='first'?FL:NO_FL)); items = convertToAt(baseList); renderAll(); };
+  $('#addEvent').onclick=()=>{ items.push({name:'New event',mode:'at',at:'',notes:''}); renderAll(); };
+  $('#clearAll').onclick=()=>{ items=[]; renderAll(); };
+  ['ceremonyTime','ceremonyDuration','startOffset','coverageHours','sunsetTime'].forEach(id=>{ $('#'+id).addEventListener('input', renderAll); });
+  $('#arrivalLock').addEventListener('change', ()=>{ if($('#arrivalLock').checked) applyArrivalLock(); });
+  $('#shiftPre').addEventListener('click', shiftPreToStart);
+  $('#showCoverageOnly').addEventListener('change', renderTimeline);
+
+  // CSV
+  $('#btnCsv').onclick=()=>{
+    const rows = computeRows();
+    if(rows.length===0){ alert('Enter ceremony time first'); return; }
+    const coverageOnly = $('#showCoverageOnly').checked;
+    const data = [['Time','Event','Notes']];
+    rows.forEach(r=>{
+      if(coverageOnly && (r.mins<r.covStart || r.mins>r.covEnd)) return;
+      data.push([fmt(r.d), r.name||'', r.notes||'']);
+    });
+    const csv = data.map(r=>r.map(x=>`"${String(x).replace(/"/g,'""')}"`).join(',')).join('\\n');
+    const blob=new Blob([csv],{type:'text/csv;charset=utf-8;'});
+    const url=URL.createObjectURL(blob); const a=document.createElement('a'); a.href=url; a.download='timeline.csv'; a.click(); URL.revokeObjectURL(url);
+  };
+
+  renderAll();
+</script>
+</body>
+</html>
